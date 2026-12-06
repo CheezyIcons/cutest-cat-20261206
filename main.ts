@@ -24,6 +24,42 @@ function readDimensions(blob: Buffer): { width: number; height: number } | null 
   return { width: blob.readUInt32BE(16), height: blob.readUInt32BE(20) };
 }
 
+// CRC-32 (IEEE, polynomial 0xEDB88320), table-driven, no dependencies.
+const CRC_TABLE: number[] = (() => {
+  const table: number[] = [];
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table.push(c >>> 0);
+  }
+  return table;
+})();
+
+function crc32(blob: Buffer): number {
+  let crc = 0xffffffff;
+  for (const byte of blob) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function verifyChunkCrcs(blob: Buffer): string | null {
+  // Walk the chunk chain after the 8-byte signature. Every chunk carries a
+  // CRC-32 over its type + data, so a chunk whose bytes were corrupted still
+  // fails here even when its length and type fields look fine.
+  let offset = 8;
+  while (offset + 8 <= blob.length) {
+    const length = blob.readUInt32BE(offset);
+    const type = blob.toString("ascii", offset + 4, offset + 8);
+    const dataEnd = offset + 8 + length;
+    if (dataEnd + 4 > blob.length) return `chunk ${type} overruns the file`;
+    const stored = blob.readUInt32BE(dataEnd);
+    const actual = crc32(blob.subarray(offset + 4, dataEnd));
+    if (stored !== actual) return `chunk ${type} fails its CRC-32 check`;
+    offset = dataEnd + 4;
+    if (type === "IEND") return null;
+  }
+  return "no IEND chunk found";
+}
+
 const targetFolder = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
 const artworkLocation = new URL("./entry.png", import.meta.url);
 
@@ -46,6 +82,12 @@ if (measures && (measures.width > EDGE_LIMIT || measures.height > EDGE_LIMIT)) {
 // A whole PNG closes with a 12-byte IEND chunk; a short file fails here.
 if (measures !== null && !artwork.subarray(-12).equals(TRAILER)) {
   faults.push("the file does not end with the IEND trailer, so it may be truncated");
+}
+// The trailer check only looks at the last 12 bytes. The CRC walk above
+// proves every chunk in between is intact, not just present.
+if (measures !== null) {
+  const crcFault = verifyChunkCrcs(artwork);
+  if (crcFault !== null) faults.push(crcFault);
 }
 if (fingerprint !== EXPECTED_DIGEST) {
   faults.push(`md5 ${fingerprint} is not the kitten entry (${EXPECTED_DIGEST})`);
