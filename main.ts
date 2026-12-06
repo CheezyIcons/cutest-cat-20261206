@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 const BYTE_CEILING = 1048576;
 const EDGE_LIMIT = 1024;
-const EXPECTED_DIGEST = "db9e86f7c7dbc14d7d4accabbe86e7f1";
+const EXPECTED_DIGEST = "b3141df990bba503d99535f46580631c";
 const TRAILER = Buffer.from([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
 
 function bailOut(note: string): never {
